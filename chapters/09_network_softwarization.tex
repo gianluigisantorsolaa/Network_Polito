@@ -120,7 +120,7 @@ When SDN was originally standardized, some pillars, some building blocks of any 
 \subsubsection*{A fourth, de facto pillar: context-based forwarding}
 \addcontentsline{toc}{subsubsection}{A fourth, de facto pillar: context-based forwarding}
 
-When the first implementations of the paradigm were created, they added new features, as usual. Among them, one was deemed so important and so impactful that today it has become almost a synonym of SDN, a \emph{fourth de facto pillar}: \textbf{context-based forwarding}, introduced for the first time by the \textbf{OpenFlow} protocol. Its idea is that the controller does not need to take all the decisions at the beginning: it may take them \emph{on the fly}, based on the context of the network, that is, on the current status of the network and on how the switches have behaved in the past. This pillar was not originally envisioned when SDN was first defined in its document, but today it is considered almost as important as the others. It is discussed in detail later.
+When the first implementations of the paradigm were created, they added new features, as usual. Among them, one was deemed so important and so impactful that today it has become almost a synonym of SDN, a \emph{fourth de facto pillar}: \textbf{context-based forwarding}, introduced for the first time by the \textbf{OpenFlow} protocol. Its idea is that the controller does not need to take all the decisions at the beginning: it may take them \emph{on the fly}, based on the context of the network, that is, on the current status of the network and on how the switches have behaved in the past. This pillar was not originally envisioned when SDN was first defined in its document, but today it is considered almost as important as the others. It is discussed in detail in the subsection \emph{Pillar 4 in detail: context-based forwarding}.
 
 \subsection{Pillar 1: separation of control plane and data plane}
 
@@ -258,3 +258,544 @@ In the literature, and at conferences, some authors state that intents and polic
 	\medskip
 	If one changes mind and wants to use a different firewall instead of iptables, the original sentence does \emph{not} change: only the logic of the controller does. The same happens with SDN switches: the user specifies that a communication between two parts of the network is wanted, and the controller refines this decision into the low-level rules written on the switches. The concept of IBN and PBNM is therefore broader than forwarding: it is applicable to any context.
 \end{notebox}
+
+\subsection{Pillar 3 in detail: control implementations}
+
+The third pillar was introduced as the \emph{centralization of the control plane, at least from the logical point of view}. The control software needs a complete view of the network, and it may export this view in two ways: in a detailed way, in which case all the details are given also to the applications that run on top of the controller, or through the big switch abstraction, so that users only specify high-level intents or policies and the creation of the forwarding rules is left to the controller. What has not been discussed yet is the meaning of ``at least logically'': the controller must be \emph{logically centralized}, but SDN accepts that it is \emph{physically distributed}, that is, that there are several entities which interact with each other in order to build a comprehensive view of the whole network and to take decisions that are coherent with each other.
+
+\begin{center}
+	\safeimg[width=6in]{media/image187.png}
+\end{center}
+
+The figure shows three possible physical implementations of the control plane, depending on whether physical or logical centralization is preferred.
+
+\paragraph{Physically centralized control (left).} This is what has been discussed so far, and what theoretically is the best option. The SDN switches interact, through a protocol such as OpenFlow, with a \emph{single} controller installed on one general-purpose server. The controller interacts with every switch, so it has a complete view of the whole network. There are no replicas of the controller, hence no problem of \emph{consistency}: a single entity is by definition inherently consistent, because all the data is kept inside it.
+
+\paragraph{Why physical centralization may not be enough.} Sometimes a physically centralized controller is not the most suitable solution, because it may fail to \emph{scale} to very big networks. Creating a software-based network is much easier than creating a traditional one: to enlarge an SDN network it is enough to buy new white-label switches, which only forward packets and are therefore cheap, and attach the cables; with NFV (see the next section) it becomes even easier. But a centralized controller has to interact continuously with all the switches to collect information and statistics, and a centralized decision requires more time because the controller has to reason on a bigger scenario.
+
+\begin{notebox}
+	\textbf{Comparison with IP routing.} With IP routing (the part of the course held by Professor Valenza) there are latencies and transients to build the routing tables, but in general they are quite fast, because each router builds its \emph{own} table and only needs to know the next hop for each destination. The SDN controller, instead, does not just choose a next hop: it must define the \emph{full path} through the SDN-aware network towards a destination and create the local rules on every switch of the path. In very big networks the transients needed to modify something at SDN level may therefore be longer.
+\end{notebox}
+
+\paragraph{Logically centralized, physically distributed control (centre).} In this case there are several servers, and each one runs an instance of the SDN controller. Each instance is in charge of a \emph{part} of the network (a region): for example, controller 1 manages the switches on the left, controller 2 the switches in the centre and controller 3 those on the right. Every controller has a \emph{partial view} of the network, but has to manage less information, so its decisions may be faster.
+
+Decisions are, however, not \emph{always} faster, as the following example shows. Let A and B be two endpoints attached to the left region. If the user requests a rule such as ``block the traffic to a given port from A to B'', the only controller that has to receive this intent and translate it into low-level rules is C1: the whole path from A to B is in its region, so C1 can install the forward and drop actions on its own switches without caring about what there is on the right, and it takes an isolated decision. Now consider an intent from A to an endpoint D on the right, or a case in which the path may cross other regions: C1 can no longer decide in isolation, because the packets cross several regions, each one governed by a different controller. The controllers must exchange information about the network topology and about their areas of interest, so that all of them (C1, C2 and C3) end up with a complete overview of everything. For this reason the delay for creating the rules may be even \emph{higher} than with a centralized controller.
+
+\begin{center}
+	\safeimg[width=3.3in]{media/image188.png}
+\end{center}
+
+The complete picture of the architecture is therefore the one in the figure: a controller has three or four interfaces.
+
+\begin{itemize}
+\item The \textbf{southbound interface} (OpenFlow, NETCONF or alternative protocols) towards the switches.
+\item The \textbf{northbound interface} (generally REST APIs) towards the user applications.
+\item The \textbf{westbound and eastbound interfaces} towards the other SDN controllers (peers): a dedicated communication protocol that they use to exchange information and to keep consistent data, so that all of them have the same picture of the whole network.
+\end{itemize}
+
+The controllers \emph{share the view}. When a decision concerns the shared view they must synchronize with each other; when everything is inside the area they govern, they can decide locally, without asking the others, and send the updated information afterwards. The real advantage of this solution appears with a really big network in which some \emph{regions} can be identified a priori that are almost independent from one another, so that most of the communications stay inside a single region. Physical distribution is therefore useful only under specific conditions, not always, and it entails other problems, discussed below. This is why the best solution remains centralization, also from the physical point of view.
+
+\paragraph{Embedded control (right).} The third case is the so-called \emph{embedded control}. In the other scenarios the virtualized control plane is placed on general-purpose servers; here it is put inside the SDN switches. Each switch has its own softwarized controller, which basically manages only that switch and interacts with the others through the east and westbound interfaces to obtain a comprehensive view.
+
+This solution was proposed by some vendors as an ``SDN-aware'' network, because it allows them to sell SDN switches \emph{with intelligence}, perhaps with a controller customized to work only with their own switches, and indeed several vendors sell their networks as SDN. However, it clashes with many of the pillars of SDN, in particular with the first one: there is no longer a physical separation between data plane and control plane. One may argue that the switches are still simple, because the controller is additional software, and that centralization is still achieved at the logical level, but since the first pillar is lost, it is a \emph{borderline} case. The central case, instead, is an SDN-aware network: it is enough that the controllers exchange information to have a comprehensive view.
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{3.8cm}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{3.6cm}@{}}
+\toprule
+ & \textbf{Centralized} & \textbf{Logically centralized} & \textbf{Embedded} \\
+\midrule
+Where is the control? & one controller on one general-purpose server & several controllers, each on a server and in charge of a region & a controller inside each switch \\
+View of the network & complete & partial, shared through east/west interfaces & partial, shared through east/west interfaces \\
+Consistency & inherent (no replicas) & must be maintained among the instances & must be maintained among the instances \\
+Scalability & limited in very big networks & better, if regions are independent & --- \\
+SDN-aware? & yes & yes & borderline: no physical separation of the planes \\
+\bottomrule
+\end{tabular}
+\caption{The three implementations of the control plane of slide 13.}
+\end{table}
+
+\subsection{Physically distributed control: advantages and problems}
+
+The advantages of a physically distributed controller can be summarized as follows: it is more \emph{scalable}, because each instance manages less information, and it may provide \emph{faster decisions} when they are taken locally (otherwise they may take longer); the slides also mention a greater robustness. There are, however, several problems.
+
+\subsubsection*{Problem 1: complexity}
+\addcontentsline{toc}{subsubsection}{Problem 1: complexity}
+
+The solution is more complex because it deals with \emph{distributed applications}: it is necessary to define the way in which the different instances interact with each other.
+
+\subsubsection*{Problem 2: the CAP theorem}
+\addcontentsline{toc}{subsubsection}{Problem 2: the CAP theorem}
+
+The complexity is increased by the fact that the \textbf{CAP theorem} applies to any distributed entity, such as a distributed database or a distributed controller. CAP stands for \emph{Consistency, Availability and Partition tolerance}, and the theorem states that a distributed entity cannot guarantee all three properties at the same time (at most two of them).
+
+\begin{itemize}
+\item \textbf{Consistency}: whenever an operation is performed on the entity, its outcome should always be the same, independently of which sub-entity of the distributed architecture answers.
+\item \textbf{Availability}: every request should have a successful outcome, that is, some sub-entity should always answer.
+\item \textbf{Partition tolerance}: the system keeps working even if the subsystems that compose it are split into subsets (isolated groups) that can no longer communicate with each other.
+\end{itemize}
+
+The reason can be understood by considering what happens when there is a \emph{partition}: the system must continue to work, so a choice has to be made between availability and consistency.
+
+\begin{itemize}
+\item Give up \emph{availability}: while the partition lasts, no subsystem answers (``I am not available because I cannot interact any more with my peers, my view of the sub-network may not be consistent with the other one, so I prefer not to take any decision until the partition is solved'').
+\item Give up \emph{consistency}: each sub-entity keeps answering immediately, even if it is not synchronized with the peers from which it is isolated. Its answers may be wrong, because they may be incompatible with the way the state of what happens on the other side has evolved in the meantime.
+\end{itemize}
+
+In general partition tolerance is always a guaranteed property (it cannot be said ``there is a partition, everything is broken''): the subsystems must continue to work, so the property that is left aside is either consistency or availability. \textbf{SDN controllers typically give up consistency}: all the sub-controllers stay available and may diverge in terms of state.
+
+To compensate for this, \emph{eventual consistency} algorithms are used. Their goal is to let the subsystems interact again once the partition is solved and \emph{restore a merged state}, so that eventually all of them have again a coherent vision of the full state. Examples are the \textbf{Paxos} and \textbf{Raft} algorithms, which were defined mainly for distributed databases but are also applicable here. The slides state the guarantee in this way: if no new updates are made to a given data item, eventually all accesses to that item return the last updated value.
+
+The drawback is that sometimes the controllers may take \emph{wrong decisions}: since they must always be available, during a partition they act autonomously and define forwarding rules that are compatible with an incorrect view, if in the meantime the other parts of the network have evolved.
+
+\subsubsection*{Problem 3: synchronization and hiding the distribution}
+\addcontentsline{toc}{subsubsection}{Problem 3: synchronization and hiding the distribution}
+
+The controller instances need to synchronize their data with a specific protocol working at the westbound or eastbound interface, and defining it is not trivial. There is also another issue, concerning the applications: how should a user-level application running on top of the controller be designed? One possibility is to develop it as a distributed application, with one instance on each server running an instance of the controller. This would be complex and troublesome, and not acceptable only because the administrator has chosen a physically distributed controller.
+
+What happens instead is that the controllers are developed so as to \emph{hide the fact that they are distributed}: only one instance of the user-level application runs, on one of them, and the controllers also exchange among themselves the requests of the application, so that in the end the controller (or controllers) in charge perform the requested operations: ``hiding that we are multiple and faking that we are just one''. The developer writes a single monolithic application that sends requests to the REST APIs of one controller, and that controller exchanges the information through the east and westbound protocols. The slides add that, since this transparency may lead to performance problems, controllers also export primitives that facilitate the implementation of distributed applications, and developers must be at least partially aware that their applications may run in multiple instances (for example, the developer defines which data must be shared and which are private to the single instance).
+
+This means an even higher complexity inside the controllers: so high that the exchange of information may take more time than the local decisions it makes possible.
+
+\subsubsection*{East-west protocols and vendor lock-in}
+\addcontentsline{toc}{subsubsection}{East-west protocols and vendor lock-in}
+
+The protocols used at the east and westbound interfaces are not open like those of the southbound interface: most often they are \emph{proprietary}. All these interactions (managing the CAP theorem, eventual consistency, hiding the distribution from the applications) are really complex, and vendors try to include many features to say that their controllers can do more than the others, in order to sell them at a cost. Synchronization primitives may also not be part of the southbound interface, so applications become implementation-dependent. All these solutions of distribution are therefore also a way to go again down the path of \emph{vendor lock-in}. The embedded case seen above is the extreme scenario of a problem that already appears with logically centralized but physically distributed control: complexity, managed with more complex, mostly proprietary protocols, which offer additional ``nice to have'' features that open-source controllers sometimes do not include.
+
+\begin{notebox}
+	\textbf{User applications and the controller.} In practice an administrator interacts with user-level applications that offer, on top of the controller, a view of the whole network: the user can select a switch or another one or, with the big switch abstraction, only specify intents.
+\end{notebox}
+
+\subsection{Pillar 4 in detail: context-based forwarding}
+
+The three pillars were the original definition of SDN. When \textbf{OpenFlow} was introduced as a southbound protocol it brought a further feature, so well accepted by the SDN community that it became the fourth, de facto pillar: \textbf{context-based forwarding}. The slides summarize it by saying that OpenFlow supports the three pillars and, in addition, a potentially nice fourth characteristic, a \emph{context-based control plane}, so that forwarding too can become context-based.
+
+The controller writes the forwarding rules in the switches: it can do so only at the beginning, or also \emph{at runtime}. If the controller is allowed to take decisions and write rules at runtime, can it do so by considering the actual \emph{context} of the network in that moment? The answer is yes, and it would be better: the rules can be based on information coming from the network, such as the availability of the links, the bandwidth available on each of them, possible congestions, and so on. In this way the decisions can be smarter than just taking the shortest route towards the destination: many more parameters can be considered, trying also to reach quality-of-service properties like those discussed in the lecture on QoS. In normal IP routing, where decisions are taken ahead of time on the basis of the network topology, this was really difficult: the frameworks IntServ and DiffServ are not widely used because they are very complex to apply. With an SDN controller, which has a complete view, it is easier.
+
+\subsubsection*{How the controller is notified}
+\addcontentsline{toc}{subsubsection}{How the controller is notified}
+
+How is the controller told that it has to establish a path at runtime? The elements in charge are the switches. A switch is programmed with specific rules such that, when their conditions match, the packet is \emph{not} forwarded to another port, but is sent to the \textbf{controller} through the southbound interface (for example OpenFlow). The action is therefore no longer ``drop'' or ``forward to another switch'', but ``forward to the SDN controller''. The forwarding table of switch 1 in the slide is:
+
+\begin{codeblock}
+If header = x,   send to port 4
+If header = y,   send to ports 5,6
+If header = z,   send to me (controller)
+If no match,     send to me (controller)
+\end{codeblock}
+
+Here the third rule states that each time the header is $z$ (for example the source IP address is 132.100.10.1 and the destination is 10.0.0.1) the packets are sent to the controller, which takes a specific decision on that packet or on all the packets of that class.
+
+\subsubsection*{What the controller does}
+\addcontentsline{toc}{subsubsection}{What the controller does}
+
+The decision is taken on the basis of the actual context: how much traffic there is in the network, statistics collected from the other switches, and so on. Typically the controller does \emph{not} inject the packet into a final switch; it \emph{modifies the forwarding tables} of the switches so that the packet is handled properly after having been received by the original switch. Example: switch S1 does not know how to handle a packet and sends it to the controller; the controller decides that the path is S1, S2, S3 and, at runtime, installs one rule on S1, one on S2 and one on S3, telling them how to handle that packet. The slides give another example, the dynamic recognition of new hosts attached to a switch, with the configuration of the proper forwarding rules.
+
+\begin{itemize}
+\item The rule may have a very short \textbf{timeout}, so that it expires immediately and the controller is contacted every time to decide on the fly. More likely the timeout is \emph{intermediate}, and the rule stays valid for a longer time. The choice depends on how context-based the forwarding has to be: if the rules have to change continuously, the timeout should be smaller.
+\item The \textbf{default action} can be ``send the packet to the controller'': a list of rules covers the cases in which the switch knows how to handle a packet, and everything else is decided by the controller. This is useful to the initial programmers of intents and forwarding rules, because whatever they forget can be decided later, at runtime, in the controller.
+\item The controller may be programmed by the user, so that the decision is taken autonomously or by the user through a user-level application. For instance, when the header is $z$ the packet goes to the controller, the user is informed and decides whether to block or allow the traffic; if it is allowed, the controller uses its algorithm to establish the path.
+\end{itemize}
+
+SDN therefore offers a lot of flexibility: operations can be performed fully autonomously or partially autonomously, with the interaction of a human administrator.
+
+\subsection{The OpenFlow-based SDN architecture: the data plane}
+
+The architecture of the previous figure is now cast in the context of networks based on the \textbf{OpenFlow} protocol, starting from the data plane, that is, from the SDN switches. The slide shows ``physical switches'' and ``virtual switches'': virtual switches can be created in NFV-aware networks (next section). In that case there are no physical middleboxes, but virtual machines or containers that emulate the functionalities of normal switches and are deployed on general-purpose servers. For now only physical switches are considered.
+
+\begin{center}
+	\safeimg[width=4.3in]{media/image189.png}
+\end{center}
+
+An SDN switch is structured as follows.
+
+\begin{itemize}
+\item For each port, an \textbf{input queue} and an \textbf{output queue}, like any forwarding entity (an IP router or an Ethernet switch). The input queue hosts the packets before they are processed; the output queue hosts them before they are transmitted on the physical network, for example because the collision detection or avoidance algorithm of that network is holding back the transmission.
+\item The \textbf{forwarding tables}, in which the forwarding rules are written by the SDN controller through protocols such as OpenFlow, interacting with the \textbf{southbound API logic} of the switch.
+\item The \textbf{forwarding logic} (also called dispatching or parsing logic), which reads the forwarding tables and the packets in the input queues to establish the corresponding output queue.
+\end{itemize}
+
+\begin{notebox}
+	\textbf{A hierarchy of tables.} The figure says ``forwarding tables'', in the plural, because a switch may have a \emph{hierarchy} of tables. Instead of one very big list with all the possibilities, there may be an initial short list with, say, four entries, which divides the traffic into four subclasses; the action of each rule is then ``go and read this other table'', which contains more precise information to handle each specific subclass. A further level may be added where needed. In this way the switch reads shorter tables and is \emph{faster}; the tables may also be determined in software, so as many levels as preferred can be created.
+\end{notebox}
+
+\subsection{The OpenFlow protocol}
+
+OpenFlow is a possible protocol that the controller can use to write the rules, but in general it is the protocol that governs the \emph{full communication between the switch and the controller}. It allows the controller to:
+
+\begin{itemize}
+\item \textbf{send the forwarding rules} to the switch;
+\item enable \textbf{context-based forwarding}, by receiving from the switch the packets for which the switch does not know what to do, so that the controller creates the forwarding rules;
+\item \textbf{inject packets} into the switch;
+\item ask for the \textbf{statistics} (counters) of the switch, for example how many packets each switch processes, and get the data back.
+\end{itemize}
+
+\begin{notebox}
+	\textbf{Packet injection.} Injection is possible but typically not used. Example: switch S1 does not know what to do with a packet and sends it to the controller. Theoretically the controller should define the path and install the rules on all the switches of the path. It may instead decide: ``I know that destination D is attached to this other switch'' and inject the packet directly into that final switch, which simply outputs it to D. This is allowed by the protocol, but it clashes with the theory of SDN, because the controller becomes part of the \emph{data plane}: it is forwarding a packet, whereas it should be in charge of the control plane only.
+\end{notebox}
+
+Context-based forwarding was introduced first in OpenFlow, and this is why OpenFlow switches typically have a \textbf{default action}: the traffic that does not match any other rule is sent to the controller. In this way the controller can take decisions that are better contextualized in the specific situation of the network: it can customize the forwarding rules on the traffic itself, using the statistics read from the counters of the switches, and, as the slides say, implement directly part of the data plane when it injects packets into another switch. At the extreme, a network can be built in which all the switches work as \emph{caches}: their forwarding tables are almost always empty, and every time they ask the controller for the best path, hence the best rules, for a destination in that precise moment. This is the extreme case of context-based forwarding, in which each packet may really take a different path, depending on the situation of the network.
+
+\begin{center}
+	\safeimg[width=5.4in]{media/image190.png}
+\end{center}
+
+The figure shows an OpenFlow switch with two rules: the firmware runs in software, while the flow table is hardware-based; all the packets with destination 10.1.1.1 are sent to port 1 and those with destination 20.2.2.2 to port 2, while the other fields are left as wildcards.
+
+\subsection{Proactive and reactive configuration of the flow table}
+
+The forwarding tables of the switches can be written through OpenFlow with two main paradigms.
+
+\paragraph{Proactive configuration.} All the forwarding rules are written \emph{at once}, before the switches start working, not on the fly: the controller pre-establishes them and installs them through OpenFlow.
+
+\begin{itemize}
+\item \textbf{Zero flow setup time}: in the proactive configuration a switch has no possibility to contact the controller for some packets, so the destiny of every packet must be predetermined: at most the switch drops it, but a final action is always executed.
+\item If the \textbf{connection with the controller is lost}, the switch has the full knowledge to continue working, whereas with context-based forwarding it might have to wait for the connection to be restored.
+\item It is easier to write \textbf{aggregated rules} with \emph{wildcards}. In a routing table there may be one rule for each destination (20.0.0.1, 20.0.0.2, 20.0.0.3, \dots); when possible they are aggregated into a single rule with a wildcard, for instance 20.0.0.* for all the destinations from 20.0.0.0 to 20.0.0.255. This is the equivalent of the netmask (/8, /16, /24). Since all the destinations are known a priori, the controller merges the rules, so the switches have fewer rules and take faster filtering decisions.
+\item Disadvantages: no context-based forwarding, everything is decided a priori; it may be difficult for the user to have a comprehensive overview at the beginning, and flexibility is lower.
+\end{itemize}
+
+\paragraph{Reactive configuration.} Some packets are sent to the controller at runtime to trigger context-based forwarding, so that new rules are created at runtime.
+
+\begin{itemize}
+\item Benefits: there is no need to think about everything at the beginning; the tables are populated over time, like a normal Ethernet switch does in Ethernet networks (the switch looks like a \emph{cache} of forwarding rules, with only the needed rules configured, so the flow table is used efficiently); the rules can be customized to the specific context, such as the traffic of that moment.
+\item Disadvantages: an additional \textbf{flow setup time}: the switch has to contact the controller, which takes a decision (perhaps interacting with the other controllers, in the physically distributed version) and installs all the rules; only then the packet can be sent, switch by switch, to its destination, so the response time is higher. If the connection between switch and controller is lost, the switch can only wait for it to be restored or drop the packet, as configured by the administrator, and has limited utility.
+\end{itemize}
+
+\paragraph{Fine-grained and aggregated rules.} The proactive configuration is most of the time \emph{aggregated}: a single flow entry covers a large group of flows, through netmasks or wildcards (good for a large number of flows, for example in a backbone). The reactive configuration is typically \emph{fine-grained}: in OpenFlow's context-based forwarding each rule usually corresponds to a single type of packet, a single flow (exact-match entries, one entry per flow), because it is easier to make customized decisions for each flow; this is good for fine-grained control, for example in campus networks or data centers. The controller could aggregate fine-grained rules after some time, but it typically does not, also because the rules are refreshed over time (their timeout expires) and the controllers prefer to recreate them on demand.
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{4.8cm}>{\raggedright\arraybackslash}p{4.8cm}@{}}
+\toprule
+ & \textbf{Proactive} & \textbf{Reactive} \\
+\midrule
+When are rules written? & before the switches start working & at runtime, triggered by packets sent to the controller \\
+Flow setup time & zero & additional setup time \\
+Connection lost & the switch keeps working & the switch waits or drops \\
+Context-based forwarding & no & yes \\
+Typical granularity & aggregated (wildcards, netmasks) & fine-grained (one rule per flow) \\
+\bottomrule
+\end{tabular}
+\caption{Proactive and reactive configuration of the flow table.}
+\end{table}
+
+\subsection{Flow tables, flow rules and flowmods}
+
+The forwarding table of an OpenFlow switch is hardware-based and is composed of some condition fields, an action and other metadata fields. OpenFlow has its own terminology, which depends on the fine-grained vision in which each rule belongs to a flow:
+
+\begin{itemize}
+\item the forwarding table is the \textbf{flow table};
+\item the forwarding rules are the \textbf{flow rules} (flow entries);
+\item the command sent by the controller to the switch to \emph{write, modify or delete} a rule is a \textbf{flowmod} (OpenFlow flow modification message).
+\end{itemize}
+
+This is only OpenFlow vocabulary: one may equally say forwarding rule, forwarding table, and so on. The slides define a flow rule as a traffic flow abstraction that uses OpenFlow fields (matches and actions), can connect two arbitrary ports of OpenFlow switches, may cross multiple switches and is isolated from the other flow rules; a flow rule can be a flow table entry in a single switch.
+
+\subsection{Structure of a flow entry}
+
+Each flow entry is made of the following fields (figure, part a).
+
+\begin{center}
+	\safeimg[width=5.6in]{media/image191.png}
+\end{center}
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{10.4cm}@{}}
+\toprule
+\textbf{Field} & \textbf{Meaning} \\
+\midrule
+Match & list of fields (with netmask) used to match against the packets: the ingress port, the packet headers and, optionally, other pipeline fields such as metadata specified by a previous table \\
+Priority & matching precedence of the entry with respect to the others \\
+Action(s) & list of actions applied to the packet when it matches \\
+Counters & statistics (packet and byte counters), updated in case of match \\
+Timeouts & maximum amount of time, or idle time, before the entry is expired (removed) by the switch \\
+Cookie & opaque data value chosen by the controller, not used when processing packets \\
+Flags & alter the way the entries are managed \\
+\bottomrule
+\end{tabular}
+\caption{Fields of an OpenFlow flow table entry.}
+\end{table}
+
+\subsubsection*{Priority and match}
+\addcontentsline{toc}{subsubsection}{Priority and match}
+
+The \textbf{priority} specifies the precedence of an entry over the others, as in IP routers, firewalls and any device that works with lists of rules. The \textbf{match} is the condition of the rule, while the \textbf{actions} (plural) are applied to the packets that satisfy it. The possible match fields (part b of the figure) are:
+
+\begin{itemize}
+\item the ingress port of the switch;
+\item the \emph{five tuple}: IPv4 source address, IPv4 destination address, transport protocol, TCP (or UDP) source and destination ports; the corresponding IPv6 fields;
+\item all the Ethernet fields (MAC source and destination addresses, Ethernet type) and the VLAN tags;
+\item further fields; layer-7 fields are typically \emph{not} supported, but the rules may be customized to introduce them. The number of supported fields changes across OpenFlow versions.
+\end{itemize}
+
+Each entry uses the fields it needs and leaves the others empty with the \emph{wildcard}. One may select only on the pair source Ethernet address and IPv4 destination address, a very strange pair that is impossible with normal Ethernet switches or IP routers, or write a rule that only considers the Ether type and the TCP source port. These examples are not the most used ones, but they show the full flexibility on the match fields: all of them, almost none, or any combination.
+
+\subsubsection*{Actions}
+\addcontentsline{toc}{subsubsection}{Actions}
+
+The two most common actions are \textbf{forward} and \textbf{drop}. Forward has several variants: to a specific port (to reach another switch), to the controller, or to the so-called \emph{normal processing pipeline}, outside the SDN-aware network, that is, to other processes that treat the packet in an SDN-independent way (for example the layer-2 bridging process). With \emph{drop} the switch also acts as a firewall: in softwarized networks firewalling is sometimes implemented with OpenFlow switches. Other actions are:
+
+\begin{itemize}
+\item \textbf{overwriting header fields}, for example replacing the source IP address 10.0.0.1 with 20.0.0.2 (NAT, network address and port translation);
+\item \textbf{push and pop} of fields, such as adding or removing a VLAN tag, so that the switch can work as a VLAN-aware switch (the same for GRE keys and MPLS labels);
+\item \textbf{forward at a specific bit rate}, when the switch must respect a rate to send some data, for example to comply with QoS requirements: something that is never done with a normal IP router or Ethernet switch.
+\end{itemize}
+
+Several actions can be associated with the same match.
+
+\subsubsection*{Counters, timeouts, cookies and flags}
+\addcontentsline{toc}{subsubsection}{Counters, timeouts, cookies and flags}
+
+\begin{itemize}
+\item \textbf{Counters} are statistics on the received traffic: packets received, packets sent to the controller, packets sent to each port, packets dropped, and also counters in bytes. They tell what the switch is seeing in the network and are useful, for example, to estimate congestion or the time the switch takes to process a packet.
+\item Each entry has a \textbf{timeout}: when it expires, the entry is removed from the switch.
+\item The \textbf{cookie} is opaque information put by the controller, which the switch may send back whenever it wants (for example together with the statistics), so that the controller can take decisions remembering some state saved in the cookie.
+\item The \textbf{flags} have various purposes. For example, if the flag \texttt{OFPFF\_SEND\_FLOW\_REM} is true, the switch sends a message to the controller every time the rule is removed: if the rule expires because of its timeout, the switch immediately informs the controller, which may decide to create a new one in its place. If the flag is false, the controller is not contacted, and it will be involved again only if a new packet of that type arrives and context-based forwarding must be performed.
+\end{itemize}
+
+\subsection{The SDN controller}
+
+The SDN controller is a complex piece of software that controls an entire network infrastructure and makes it \emph{programmable}, hence extensible: additional software can extend the controller with new services, and new software can run on top of it (for example an overarching orchestrator). It should have the full intelligence to obtain a complete overview of the entire network. Moreover:
+
+\begin{itemize}
+\item it should support \textbf{heterogeneous network devices} (in a WAN scenario), so its southbound interface must be \emph{open}, with multiple drivers (protocols), in order to communicate with all of them;
+\item it should support different kinds of \textbf{network domains}, such as optical networks, MPLS and data centers, possibly controlled by a single controller.
+\end{itemize}
+
+\begin{center}
+	\safeimg[width=4.8in]{media/image192.png}
+\end{center}
+
+In terms of overall architecture (the figure is the OpenDaylight one), the controller has three or four interfaces: the \textbf{southbound} interface, with protocols such as OpenFlow and NETCONF; the \textbf{REST APIs} for the user applications (northbound); and other protocols to interact with the other controllers at the east and westbound interfaces. In the middle there may be algorithms to compute routing, which can be replaced whenever a different routing algorithm is needed. A further element is the \textbf{Service Abstraction Layer}, whose goal is to abstract the visibility of the underlying network: it has capabilities like the big switch abstraction and can modify how the physical network appears to all the services that use it. The slides list the components of the architecture as: southbound, service abstraction layer, core network services, northbound and additional (external) services, such as a GUI.
+
+\paragraph{Some names.} Among the open-source controllers, \textbf{ONOS} is one of the most commonly used; others are \textbf{OpenDaylight} and \textbf{OpenContrail} (Juniper). Each vendor has created its own controller, either proprietary or an extended version of an open-source product, with additional features that it tries to sell at a cost; Cisco, for example, has the \emph{Network Service Orchestrator}.
+
+\subsection{Business considerations and adoption of SDN}
+
+From the business point of view, the main advantage of SDN is that the hardware devices become a \emph{commodity}: very simple, cheap hardware that is always the same, so vendors cannot sell switches that are ``more intelligent'' than the others (except in scenarios like the embedded one, which is not SDN-compliant). Vendors try instead to put intelligence in the controllers and to sell them at a higher cost, but, unlike what they could do with normal routers, they struggle to do so at SDN level, because \emph{software can be written by anyone}. Many consortia have therefore been created among Internet service providers, researchers, engineers and companies to finance open-source initiatives that build controllers with many capabilities and no lock-in with a specific vendor. The slides summarize the same ideas: network operators do not want to suffer vendor lock-in again, so they prefer open source and share the cost of developing the basic network software infrastructure, while the competition moves to high-level services on top of the same basic technology.
+
+SDN was proposed at the beginning of the last decade and has been the subject of a lot of research, with some implementations, but it is still not widespread worldwide. Paradoxically, most of the current implementations are \textbf{SD-WAN}, that is, SDN networks at wide-area level, and not so much at local level. When it was created, people thought it would become even more widespread. Possible reasons include business motivations; the fact that communications in contexts such as cloud computing are done in a very different way (for example Kubernetes networking, managed by network policies, which will be seen next semester), so SDN was not needed there; and the fact that NFV, discussed in the next section, has become even more popular than SDN, although the two can be mixed. SDN is known and used, but not to the extent that was originally expected.
+
+\section{Network Functions Virtualization (NFV)}
+
+\subsection{From SDN to NFV}
+
+NFV is the last topic of the theoretical part of the course. As seen at the beginning of the chapter, over the last decade (2010--2020) two complementary paradigms were proposed, designed to address completely different aspects of networking. With \textbf{SDN} the \emph{control plane} in charge of managing the forwarding of packets was virtualized: the SDN switches have no intelligence, but they are still hardware-based and must be manufactured by vendors. \textbf{NFV}, \emph{Network Functions Virtualization}, has a different aim: the virtualization of the \emph{functions themselves}, that is, of the functionalities and capabilities of the different network functions, of any kind, from ordinary network functions to network security functions. NFV leverages the virtualization technologies seen in this course, such as virtual machines and containers.
+
+NFV was motivated by several contexts, but one of the most dominant, and the one in which the need was particularly evident, is the problem of the \textbf{service function chain}.
+
+\subsection{The service function chain (SFC)}
+
+A \textbf{service function chain} is a \emph{linear sequence of functions} that a service provider places between the provider's network and the rest of the public network, generally the Internet, on request of a specific customer, so that the customer obtains some \emph{added-value features} in addition to the basic forwarding to the final destination over the Internet. When a customer arranges an access to the Internet through the network of an Internet service provider, provider and customer may discuss these additional features. For example, the customer may ask for:
+
+\begin{itemize}
+\item a \textbf{firewall} that controls the outgoing traffic and the corresponding returning traffic, so that the internal devices of the company network interact only with certain ports and expose only certain ports;
+\item \textbf{intrusion detection system} (IDS) elements that periodically check the traffic and compare it with patterns that may reveal the presence of attacks;
+\item \textbf{quality of service} functionalities, such as packet classification and scheduling or, at the extreme, frameworks like IntServ and DiffServ, which include several techniques in a single one;
+\item an enhancement of the transmission rate, with functions called \textbf{WAN accelerators}, which improve the bit rate when the flow passes from a local area network, where the available bandwidth may be limited, to a wider network, at the extreme the Internet, where congestions are less frequent and data can be sent at a higher rate;
+\item a \textbf{load balancer}, to balance the traffic that goes to the internal servers of the local network, a \textbf{network address and port translator}, and so on: basically any kind of \emph{middlebox} that adds value to simple forwarding.
+\end{itemize}
+
+\begin{center}
+	\safeimg[width=6in]{media/image193.png}
+\end{center}
+
+The functions requested are typically defined in the \emph{contract} between customer and provider. When the provider grants the access to the Internet it must also create the chain, that is, \emph{physically install} the sequence of functions between the edge router of its network and the Internet. In the figure there are five functions requested by the customer: a WAN accelerator, a firewall (for example a packet filter), a network monitor, an IDS and a QoS module (a sort of enhanced scheduler placed after the router has established the next hop of the packets).
+
+\begin{notebox}
+	\textbf{Why it is a \emph{chain}: the order matters.} In most cases the position of the functions must be designed carefully, because putting a function after another has an impact on it. Suppose the customer requests a VPN and intrusion detection. If the VPN gateway is placed \emph{before} the IDS and encrypts the traffic, the IDS, which sniffs and inspects the traffic, no longer sees plain traffic but only encrypted traffic, and comparing it with the attack patterns becomes much harder. (As in the course of Professor Lioy on VPNs: if the full path of the traffic is encrypted, IDSs are not so useful.) The same holds for a firewall placed before an IDS: the firewall may filter a lot of traffic, and the IDS no longer sees how the traffic really is. Even a WAN accelerator placed first has an impact, because all the other functions must then be fast enough to process the packets. This design issue must be taken into account carefully, but it is a common issue that has always been addressed: it is \emph{not} the main reason for which NFV was introduced.
+\end{notebox}
+
+\subsection{Problems of service function chains}
+
+The real problems concern the creation and the management of the chain. Before NFV (about twenty years ago) a provider built a chain by buying the different hardware middleboxes (a firewall, an IDS, a WAN accelerator, \dots) and connecting them one after the other in a certain order.
+
+\paragraph{1. Hardware resources are not used at their best.} Suppose the WAN accelerator has to work on all types of traffic, so it consumes a lot of the CPU of its physical middlebox, whereas the packet-filtering firewall works only on selected classes of traffic (a first rule says that traffic not belonging to a certain class is allowed and passed to the next module) and uses, say, only 10\% of the CPU and a limited amount of memory. The best thing would be that the accelerator, or any function that uses many resources, could \emph{borrow} the unused 90\% of the CPU of the firewall. This is \textbf{not possible}: they are completely separate hardware middleboxes, each one with its dedicated CPU, which cannot be lent to the others (like my personal computer cannot give its CPU to yours). Even if a middlebox works for a limited time and uses few resources, its excess resources cannot be given to the others.
+
+\paragraph{2. Maintenance and management are not trivial: service disruption.} Suppose a VPN gateway has to be inserted between the IDS and the QoS module. The only solution is to detach the link between the IDS and the QoS module, put the VPN gateway in between, add two new links and connect everything. This takes some \emph{time} and causes a \emph{disservice}: all the traffic between the edge router and the Internet, in both directions, has to stop (if it is not directly dropped) because of the interruption of the physical connectivity, until it is restored, of course as fast as possible.
+
+\paragraph{3. Different customers need different chains.} Suppose that customer C1 requested the chain above, and later customer C2 requests a different one: for example an IDS, then a VPN, then the WAN accelerator, and perhaps a load balancer before. Can the provider reuse the functions of the first chain? Partially: the IDS and the WAN accelerator are in common, so the router might be connected to the IDS, the IDS to the VPN and the VPN to the WAN accelerator. But rearranging the links becomes complex, and each function must also be properly (and typically manually) configured to know the next hop in the different logical chains. Sometimes the wiring gets so complex that the provider decides to build completely separate chains, \emph{replicating} the middleboxes (buying a new IDS and a new WAN accelerator even though they are already available for another customer). Alternatively, the provider only advertises a few examples of chains, and the customer buys one or the other, without a fine-grained customization of the chain.
+
+\begin{notebox}
+	\textbf{Summary.} All these issues come from a \emph{lack of flexibility}: in the use of the hardware resources, in the management and modification of the chain, and in allowing customers to request \emph{fine-grained, customized} chains. The slides add that, with a single firewall, it is not easy to differentiate services among tenants (a tenant that buys a ``secure access to the Internet'' while others do not), because this requires the firewall to support the explicit configuration of the user privileges.
+\end{notebox}
+
+\subsection{Service function chains with SDN}
+
+SDN was introduced, in part, also to address some of these issues, so NFV is not needed for all of them. Consider reorganizing the chain as in the figure.
+
+\begin{center}
+	\safeimg[width=5in]{media/image194.png}
+\end{center}
+
+The provider places a \emph{central OpenFlow (SDN) switch}. For each function of the logical chain it reserves two ports of the switch and connects the function to them (the network monitor to its two ports, the QoS module to its two, and so on). One port connects the switch to the network of the customer and another to the rest of the public network, the Internet. The switch is connected to an \textbf{SDN controller}, which creates its flow table.
+
+\paragraph{Maintainability.} Consider a chain made of the WAN accelerator, then the firewall, then the QoS module. When the request arrives, the controller populates the flow table with four simple rules (the ports of each function are called Win/Wout, Fin/Fout and Qin/Qout; Cport is the port of the customer):
+
+\begin{codeblock}
+in_port = Cport  ->  send to Win
+in_port = Wout   ->  send to Fin
+in_port = Fout   ->  send to Qin
+in_port = Qout   ->  send to the port towards the Internet
+\end{codeblock}
+
+If afterwards the customer asks to add a network monitor between the firewall and the QoS module, the provider only has to \emph{modify the forwarding rules}: the controller changes the third rule into ``from Fout send to Nin'' and adds ``from Nout send to Qin''. The logical distribution of the functions is reorganized in a virtualized way, just by changing the rules as fast as possible. The \emph{disservice is almost nonexistent}: while the new function is physically installed and attached to the switch (the middleboxes are still hardware-based) the old chain continues to work, and only when the new function is ready the rules are modified, so that the traffic starts to pass through it as well. All the traffic must always pass through the SDN switch after each middlebox; the traffic coming from the Internet is managed by other rules, which describe the opposite chain and may structure it in a different way. The slides add that the rules can be \emph{pre-provisioned} or provisioned \emph{on demand} (for example when the user logs in, valid only for the duration of the session) and that the controller can be installed locally: it looks like a nice setup for an edge point of presence of a telecom operator.
+
+\paragraph{Different customers.} The same middleboxes can be reused for different customers, because the traffic simply passes through them in a different order, according to the forwarding rules. The traffic is discriminated by introducing new conditions in the match, such as the \emph{source IP address} and not only the input port, so that the traffic of different customers follows different chains over the same middleboxes. The slides observe that the ``routing'' is done in software and the decisions can even be changed on the basis of other parameters (for example application-layer content), and that the cabling is done only once.
+
+\paragraph{What SDN cannot solve.} With SDN and traditional hardware-based middleboxes, two of the issues (management and different chains) are easily solved. One big issue remains: by itself SDN cannot address the \emph{hardware-based nature} of the middleboxes. If the WAN accelerator uses 90\% of its CPU and would like to borrow resources, there is no chance: either its local resources are upgraded, or it cannot use those of the others, even if firewalls and network monitors may have more resources than they need. It is also still difficult to partition a physical appliance among different tenants (many small customers, each asking for a firewall). In addition, hardware takes \emph{time} to buy and install, and developing a new function means creating it in hardware: a new QoS module with a better algorithm, even if a paper proves that it is better, takes \emph{months} before prototypes are available to everyone to be bought, installed and configured. SDN cannot mitigate these problems.
+
+\begin{notebox}
+	\textbf{Overload of the central switch.} A single SDN switch could be overloaded; if there is not much traffic it is fast enough. Otherwise a small \emph{network} of four or five SDN switches, properly connected, can be used: the rules must be organized more carefully, but the traffic can be divided into almost separate areas. All this may then be seen as a sort of \emph{big switch abstraction}, which hides the internal structure: the user simply specifies the order of the functions.
+\end{notebox}
+
+\subsection{The idea of NFV: virtual network functions}
+
+How can these problems be mitigated? By using \emph{virtual functions}: virtual machines or containers (for now called simply \emph{virtual environments}) in which software programs run and simulate the behavior of a WAN accelerator, a firewall, a VPN gateway, an IDS, and so on. Several virtual environments can be deployed on the \emph{same physical machine}, possibly a normal general-purpose server that can be bought from any manufacturer, and they share the same resources: if one of them is not used at some point, all its resources are available to the others.
+
+\begin{center}
+	\safeimg[width=3.6in]{media/image195.png}
+\end{center}
+
+The price is the \emph{overhead} of managing the virtual environments, with a virtualizer and an orchestrator (everything seen for virtual machines, Docker and Kubernetes); but in most cases it is much better than keeping the chains completely hardware-based, because otherwise a lot of the efficiency that virtualization gives would be lost. This idea is the core concept of \textbf{NFV}: hardware middleboxes are replaced by software; for each function a corresponding software is created and deployed on standard hardware. The idea is not revolutionary but straightforward, and for some functions software versions already existed: \texttt{iptables}, for instance, is a software-based firewall usable on any general-purpose server, so a Linux virtual machine with iptables enabled is a \emph{virtualized network function}. The figure, from the slides, compares the classic network appliance approach (expensive equipment, vendor lock-in, lack of integration) with the network virtualization approach (independent software vendors, virtual appliances, orchestration, standard high-volume servers, storage and switches; no vendor lock-in, flexibility in design, greater innovation).
+
+\begin{notebox}
+	\textbf{VNF.} These virtual environments dedicated to network functionalities are called \textbf{VNFs}, \emph{Virtual Network Functions}. What is the difference between a VNF and a normal virtual machine? \emph{Technically none}: the technologies are the same, traditional virtualization or containerization. The difference is that the program that runs is not an editor or a notepad but a software that emulates a network function; what changes is the context, that is, the way in which these VNFs are used.
+\end{notebox}
+
+Beyond a more efficient use of the resources, which all rely on the same hardware, NFV \emph{eases the creation of new functions}. A new QoS algorithm, a new firewalling algorithm, or a new congestion control algorithm to be included in TCP, to be tested in a research network, only requires writing the software, running it on a virtual machine and letting the virtual machine process the received packets in order to analyze how the new algorithm works. It is even possible to create a full virtual network composed only of virtual machines connected to each other, with the endpoints and the middleboxes, on a single general-purpose server that emulates everything. A lot of experiments are now done directly in virtualized networks and only afterwards, once validated, in physical ones.
+
+\subsection{NFV principles}
+
+Around the idea of VNFs a full architecture has been defined over the years. The most important standardization organization in telecommunications for Europe, \textbf{ETSI} (the European Telecommunications Standards Institute), created several working groups to define what an NFV-compliant architecture should be. They defined \textbf{four main components} for NFV-aware networks, a sort of counterpart of the pillars of SDN-aware networks.
+
+\begin{enumerate}
+\item \textbf{Fast standard hardware}: \emph{commercial off-the-shelf} (COTS) general-purpose servers (for example Intel servers) that can be bought from any manufacturer, without any added-value feature. An operating system and then a hypervisor are installed on them, or directly a hypervisor (type 1) if the host operating system is not wanted.
+\item \textbf{Computing virtualization}: the hypervisor, or an equivalent technology for containers (for example Linux KVM), that is, a platform that manages virtual machines or containers. It brings to the network all the benefits already seen with cloud computing: sharing of resources among several machines, flexibility, on-demand usage, mobility, fast provisioning of machines, scalability, reduced CapEx and OpEx, multitenancy. Cloud computing was created independently of networks, but its benefits are now brought there with NFV.
+\item \textbf{Software-based network functions}: the VNFs. The function that was previously running on a dedicated appliance becomes a software image that runs on a standard server: programs that behave like hardware middleboxes but can be installed on the operating system of virtual machines or as packages in containers.
+\item \textbf{Standard APIs}: for the interaction among these elements ETSI recommended the creation of standard APIs, like the standard API of the southbound interface between SDN switches and SDN controller. Standardization means \emph{less lock-in} with specific vendors: standard open interfaces that everyone knows, so that anyone can create their own software implementation without vendor lock-in.
+\end{enumerate}
+
+In other words, NFV moves from classical network appliances to \emph{virtualized networks}. The philosophy of NFV is that a provider should no longer buy a firewall, a WAN accelerator, an IDS or a multi-server switch: all these functions are simply virtual appliances, virtual machines running on general-purpose servers, so that vendor lock-in is avoided and the way in which they are connected into service function chains is flexible.
+
+\subsection{Service function chains with NFV}
+
+The example chain can now be modified as in the figure.
+
+\begin{center}
+	\safeimg[width=5.6in]{media/image196.png}
+\end{center}
+
+The SDN switch remains connected to the customer's network and to the Internet, but only a few general-purpose servers are connected to it (two in the example). Each server is managed with a \emph{hypervisor} and hosts some virtual machines: the first hosts two (the firewall and the WAN accelerator), the second three (the IDS, the QoS module and the network monitoring module). When a packet has to be sent to one of these functions, the flow table simply has a rule that sends it to the corresponding server.
+
+How does the packet reach the right virtual machine inside the server, where there are three of them and only one must be reached? Inside each general-purpose server there is a \emph{virtualized switch}, which redirects the traffic to the correct VM, and which may also be managed by the SDN controller. The external SDN switch may be virtualized as well: all network functions can be virtualized, and so can SDN switches, so there is no longer the need for a physical SDN switch. Other possibilities exist, such as \emph{network namespaces} (the default namespace is configured to direct the traffic to the other ones), which is quite good when using containers instead of virtual machines. The general idea is that inside the server the information needed to direct the traffic to the right VNF is written programmatically. Since the virtual machines on a host share all its resources, their operation is much more efficient than in the past.
+
+\begin{notebox}
+	\textbf{Latency.} There may be some latency, but there was also in the previous examples: the traffic had to pass again through the SDN switch, the rules of the flow table had to be parsed, the packet had to be sent to the other middlebox. Here it may even be \emph{faster}, because software on the same machine can be faster. Some situations are faster and others slower, but in most cases the efficiency in the use of resources is higher. This is not the solution to all the problems: each provider chooses the best architecture for its needs, but this is the best solution when an efficient use of resources is wanted.
+\end{notebox}
+
+\paragraph{Deployability.} To add a function that is not present, in the previous examples (even with SDN) the physical middlebox had to be bought and installed, and only then the rules modified. With NFV it is enough to instantiate a new VM or container with the new software, and it is ready: it takes a few minutes, in the worst case tens of minutes for a really slow virtual machine with operating system installation, much less than the hours, if not days, needed to buy a middlebox, install it, do the wiring and verify that everything works. Deployability is thus improved with respect to ordinary chains and to the chains with SDN.
+
+\subsection{Virtual network embedding and service function graphs}
+
+Several virtual networks (in theory, virtual service function chains) can all be \emph{mapped onto the same physical architecture}: the same physical nodes can host virtual machines of one virtual network and of another. In the figure, the upper part contains the virtual networks (virtual machines) and the lower part the physical nodes, which are general-purpose servers; the figure is a sort of \emph{deployment scheme} (for example VM1 on server S1, VM2 on S1, VM3 on S2, and so on).
+
+\begin{center}
+	\safeimg[width=4.2in]{media/image197.png}
+\end{center}
+
+This is a complex problem, investigated for years in the research literature, called the \textbf{VNE problem}, \emph{Virtual Network Embedding}: given some general-purpose servers connected in a certain way and some virtual networks (for now, service function chains), what is the \emph{best placement} of the virtual network functions on the hosts (on which server should VNF1 be placed? and VNF2? \dots), in order to minimize parameters such as resource usage, latency, bandwidth usage and whatever else is introduced? It is a \emph{multi-objective optimization} problem, with several objectives to be reached at the same time, whose optimal solution is typically NP-hard to find. For this reason many greedy algorithms and heuristics were proposed for the embedding. Between 2015 and 2017 so many had been proposed that the problem could be considered almost completely addressed, but for many years it was one of the classical problems of the researchers working on NFV, because understanding where to deploy the virtual machines has a strong impact on the efficiency of the overall services.
+
+\begin{center}
+	\safeimg[width=3.6in]{media/image198.png}
+\end{center}
+
+Thanks to this flexibility, the virtual networks in the upper part are no longer simple chains but \emph{ramified} networks: it is possible to have \emph{graphs}, not only chains. The evolution of the service function chain is called \textbf{Service Function Graph} (SFG), or more simply \emph{Service Graph} (SG).
+
+\begin{itemize}
+\item Each VM must be placed on a physical machine, which may host \emph{several} VMs, also belonging to different chains or graphs. In the most common scenario one physical machine hosts many virtual machines at the same time (in the figure there is only one per node for simplicity); in the best case all of them are on one server, otherwise they are distributed over a limited number of servers.
+\item The VMs of the same chain may be on \emph{separate} servers: in that case a server must send packets to the other one when needed, so something intermediate is required, such as an SDN switch or a normal router. A pure NFV solution would need a single server, which is typically unfeasible, so the solution is a \emph{hybrid} one, with an SDN switch or other external elements (everything in one machine is only possible for smaller scenarios).
+\item A virtual network may also be deployed over \emph{separate physical networks} (the green and the orange one in the figure): if the parts have to interact, the packets must go through the Internet, and latency is even worse.
+\end{itemize}
+
+\subsection{The ETSI NFV framework}
+
+The \textbf{ETSI NFV Industry Specification Group} (ISG) was created from the working groups to define the requirements, the architectural framework and the interfaces of an NFV-based architecture. The groups worked on several aspects: the architecture for the virtualization infrastructure, management and orchestration, software architecture, reliability, availability and resilience, performance, security, public demonstrations and proofs of concept. Here the focus is on the first two: the architecture of the infrastructure and the management and orchestration of the VNFs. The architecture is the one defined in the proposals written by the working groups as standardization, and there are also open-source implementations of it.
+
+\begin{center}
+	\safeimg[width=3.4in]{media/image199.png}
+\end{center}
+
+At the high level the architecture has \textbf{three main blocks}.
+
+\begin{enumerate}
+\item The \textbf{VNFs}: the virtualized network functions, nothing but virtual machines or containers, that is, software running on virtual environments.
+\item The \textbf{NFVI} (\emph{Network Functions Virtualization Infrastructure}): a \emph{virtualization layer}, that is a hypervisor, and the physical hardware (computing, storage and network hardware), abstracted into virtual resources by the virtualization layer.
+\item \textbf{NFV MANO} (\emph{Management and Orchestration}).
+\end{enumerate}
+
+The first two blocks are nothing out of the ordinary: the first is a set of virtual machines or containers, the second is one of the virtualization technologies seen in this course. The main novelty is the third one, MANO, which is meant to be the \emph{equivalent of the SDN controller} in an SDN network: the brain that understands which virtual network functions should be activated, which general-purpose servers should host them, and so on.
+
+\subsubsection*{NFV MANO in detail}
+\addcontentsline{toc}{subsubsection}{NFV MANO in detail}
+
+\begin{center}
+	\safeimg[width=5.2in]{media/image200.png}
+\end{center}
+
+MANO is composed of three main submodules.
+
+\begin{itemize}
+\item The \textbf{VIM} (\emph{Virtualized Infrastructure Manager}), at the bottom of the figure, interacts with the NFVI and gives the \emph{low-level commands} to the virtualization technology: it may interact with KVM, with Docker Swarm or with any other kind of virtualization or virtualization-orchestration manager.
+\item The \textbf{VNFM} (\emph{VNF Manager}) continuously \emph{monitors} how the virtual machines work and \emph{sends them instructions}. To obtain monitoring information it uses the \textbf{EM} modules (element managers) on each VNF, which send information about the element behind them. To send instructions it uses the languages of each VNF: for a packet-filtering VNF, for example, it may send the commands that write the filtering rules, like the iptables commands that instantiate the rules of the corresponding firewall VNF. To know these languages it typically consults a database, the \emph{Service, VNF and Infrastructure Description}, which contains all the information about what has been created in the virtual and physical network managed by the MANO.
+\item The \textbf{NFVO} (\emph{NFV Orchestrator}) makes all of them interact. First, it interacts with the user, that is the provider of the network, through the \textbf{OSS/BSS} interface: the \emph{business support system} deals with the business aspects (for example how much is paid for the usage), the \emph{operation support system} with what is requested from the operational point of view (a firewall, a WAN accelerator, or any other middlebox). These are not specific terms of NFV, but are generally used for any kind of interface towards the users. Then the orchestrator sends instructions to the VNFM about the virtual network functions to create and, in parallel, guidelines to the VIM for their \emph{embedding}, that is for their deployment in the physical network. The NFVO may include an algorithm for the VNE problem: it builds an intelligent deployment scheme and sends it to the VIM, which translates it into the commands for the physical deployment of the virtual machines on the general-purpose servers.
+\end{itemize}
+
+The idea was to have a MANO as \emph{automated} as possible. There are several implementations: \textbf{Open Source MANO}, the open-source initiative sponsored by the ETSI group, \textbf{Open Baton} and others, created over the years as examples of open-source MANO; there are not many vendor-based ones, because they are typically open initiatives. Today NFV is also used \emph{without MANO}, with scripts or manual management: this is feasible to test services locally, and it is a possibility that users did not have in the past, when everything had to be tested on real physical networks.
+
+\begin{table}[h]
+\centering
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{8.8cm}@{}}
+\toprule
+\textbf{Term} & \textbf{Definition (slides)} \\
+\midrule
+Network Function (NF) & functional building block with well-defined interfaces and well-defined functional behavior \\
+Virtualized Network Function (VNF) & software implementation of an NF that can be deployed in a virtualized infrastructure \\
+NFV Infrastructure (NFVI) & hardware and software required to deploy, manage and execute VNFs, including computation, networking and storage \\
+VNF Manager (VNFM) & VNF lifecycle management: instantiation, update, scaling, query, monitoring, fault diagnosis, healing, termination \\
+Virtualized Infrastructure Manager (VIM) & management of computing, storage, network and software resources \\
+NFV Orchestrator (NFVO) & automates the deployment, operation, management and coordination of VNFs and NFVI \\
+\bottomrule
+\end{tabular}
+\caption{NFV terminology.}
+\end{table}
+
+\subsection{Single-domain and multi-domain orchestration}
+
+In some cases there is a \emph{single domain}, where everything is under the control of one administrator, who has visibility on all the service function graphs and can configure the MANO orchestrator as desired. It is not infrequent, however, that the network is partitioned into different \emph{domains}, which may belong to different companies: each one manages some aspects internally, but they must provide the interaction of their functions with each other.
+
+\begin{center}
+	\safeimg[width=5in]{media/image201.png}
+\end{center}
+
+In this case a \textbf{multi-tier orchestration} can be used: some low-level MANOs manage the VMs locally, and the interaction between them is managed by a \emph{multi-domain orchestrator}, which has a partial or total visibility of the domains, depending on the abstraction that each of them shows to it, and which allows the two virtual networks to interconnect. The multi-domain orchestrator can be seen as the equivalent of a person, or of an algorithm, that puts the local networks in connection; in between there may be other nodes crossing a WAN, a wider network, to connect the virtual network functions managed in the separate domains.
+
+\subsection{NFV and network security}
+
+\begin{notebox}
+	\textbf{Not required for the exam.} This part was added by the professor only to show that NFV gives many opportunities also for security, and today even more than SDN: NFV, even without MANO, that is the general idea of creating virtual networks, is widely used.
+\end{notebox}
+
+One thing that NFV enabled in a really serious way is \textbf{network security configuration automation}. Policy-based management and intent-based networking (seen earlier in this chapter) envisage an administrator who specifies high-level sentences, such as ``I want to block this traffic'', and a specific module that \emph{refines} the sentence into low-level commands. With hardware middleboxes this was already proposed in theory, but not really implemented, because a human still had to interact with the physical middlebox to write the commands and install the low-level rules: the refinement tools were auxiliary tools for the translation and the \emph{human in the loop} was essential. With NFV we start to enter the realm of \emph{autonomous configuration}, in which the MANO itself translates the user-level intents into low-level commands and immediately sends them to the virtual machines.
+
+NFV also makes it easier to manage \emph{distributed network security functions}. Given a network and a set of intents expressed by the user, where is the best position for a firewall? With NFV all the possible locations can be considered, because all of them are just virtualized links: for example the position that maximizes the number of crossed flows. The new VM is instantiated automatically and the firewall is placed there (say at an intersection through which all the flows pass), plus one to manage the communication between a given client and the others. Later, when the new situation of the network generates new intents (some other traffic must now be blocked), that firewall is stopped and another is activated elsewhere. Everything is done almost instantaneously (``almost'' because there is a transient to move a firewall from one position to another, just the time to rearrange the position in the logical virtual network), and can be done \emph{automatically}.
+
+This considerably speeds up \textbf{attack mitigation}: defenses can be modified much more rapidly than with hardware-based middleboxes. If an attack is detected along a certain path, a new firewall can be deployed there immediately: a new virtual machine is instantiated in that position, ready to filter the traffic. It is a sort of \emph{modification of the service function graph in real time}; the ``brain'' that decides it can be embedded in the NFV orchestrator, given the necessary information. NFV was not originally conceived for security, but it can be used for it, and network security in virtual networks is still a field with many opportunities to improve the state of the art.
+
+With NFV the theoretical part of the course is complete: it was the last lecture with new contents.
